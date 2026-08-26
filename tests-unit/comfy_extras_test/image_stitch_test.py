@@ -1,5 +1,6 @@
+import sys
 import torch
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock
 
 # Mock nodes module to prevent CUDA initialization during import
 mock_nodes = MagicMock()
@@ -8,8 +9,27 @@ mock_nodes.MAX_RESOLUTION = 16384
 # Mock server module for PromptServer
 mock_server = MagicMock()
 
-with patch.dict('sys.modules', {'nodes': mock_nodes, 'server': mock_server}):
+# Stub only `nodes` and `server`, and put back only those two keys.
+#
+# `patch.dict("sys.modules", ...)` restores the mapping to its exact state on
+# entry, which also *evicts* every module the import below pulled in for the
+# first time. A later import of one of those in the same process then
+# re-initialises an already-loaded C extension: numpy raises "cannot load
+# module more than once per process" and torch re-registers
+# `torch._inductor.test_operators`, either of which aborts the whole pytest
+# run rather than failing one test. That made the order these files are
+# collected in load-bearing.
+_stubbed = {"nodes": mock_nodes, "server": mock_server}
+_original_modules = {name: sys.modules.get(name) for name in _stubbed}
+sys.modules.update(_stubbed)
+try:
     from comfy_extras.nodes_images import ImageStitch
+finally:
+    for _name, _original in _original_modules.items():
+        if _original is None:
+            sys.modules.pop(_name, None)
+        else:
+            sys.modules[_name] = _original
 
 
 class TestImageStitch:
